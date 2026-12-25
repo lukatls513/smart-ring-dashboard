@@ -99,7 +99,7 @@ export async function loadAll(): Promise<{
   liveHrPoints: LiveHrStoredPoint[];
 }> {
   const d = await db();
-  const [stepsDays, hrDays, sleepSessions, spo2Hours, vitals, lastSyncRow] = await Promise.all([
+  const [stepsDays, hrDays, sleepSessions, spo2Hours, vitals, lastSyncRow, liveHrSessions, liveHrPoints] = await Promise.all([
     d.getAll("stepsDays"),
     d.getAll("hrDays"),
     d.getAll("sleepSessions"),

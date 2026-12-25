@@ -32,13 +32,22 @@ export function addHeartRateReading(
   raw: number,
   ts: number,
 ): LiveHrPoint[] {
-  const recentAccepted = history
-    .filter((point) => !point.flagged && point.filtered !== null)
-    .slice(-5)
-    .map((point) => point.raw);
+  const acceptedHistory = history.filter(
+    (point) => !point.flagged && point.filtered !== null,
+  );
+  const recentAccepted = acceptedHistory.slice(-5).map((point) => point.raw);
   const baseline = recentAccepted.length ? median(recentAccepted) : null;
+  const lastAccepted = acceptedHistory[acceptedHistory.length - 1];
+  const hasRecentBaseline =
+    lastAccepted !== undefined && ts - lastAccepted.ts <= SUSTAINED_WINDOW_MS;
 
-  if (baseline === null || Math.abs(raw - baseline) <= JUMP_THRESHOLD_BPM) {
+  // A stale reading is not a useful comparison point. After a gap longer than
+  // the window, treat the next sample as a fresh starting point.
+  if (
+    baseline === null ||
+    !hasRecentBaseline ||
+    Math.abs(raw - baseline) <= JUMP_THRESHOLD_BPM
+  ) {
     const accepted = [...recentAccepted.slice(-2), raw];
     const filtered = median(accepted);
     return [...history, { ts, raw, filtered, flagged: false }].slice(-HISTORY_LIMIT);

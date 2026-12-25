@@ -414,7 +414,7 @@ export function LiveHrChart({ points }: { points: LiveHrPoint[] }) {
         </g>
       ))}
       {rawPath && <path d={rawPath} className="live-hr-raw" />}
-      {filteredPath && <path d={filteredPath} className="hr-line live-hr-filtered" />}
+      {filteredPath && <path d={filteredPath} fill="none" className="hr-line live-hr-filtered" />}
       {points.map((point, index) =>
         point.flagged ? (
           <circle

@@ -1542,6 +1542,8 @@ export default function App() {
               await finishLiveHrSession();
               await clearAllData();
               setLiveHrSessions([]);
+              setLiveHrPoints([]);
+              setSelectedLiveHrSessionId(null);
               setLiveHrHistory([]);
               liveHrHistoryRef.current = [];
               setStepsDays(new Map());

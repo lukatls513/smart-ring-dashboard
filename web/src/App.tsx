@@ -16,9 +16,12 @@ import {
 } from "./cloud/sync";
 import {
   clearAllData,
+  endLiveHrSession,
   loadAll,
   saveHrDay,
+  saveLiveHrPoint,
   saveSleepSessions,
+  startLiveHrSession,
   saveSpo2Hours,
   saveStepsDay,
   saveVitals,
@@ -27,6 +30,7 @@ import {
 import type {
   BatteryInfo,
   HeartRateDay,
+  LiveHrSession,
   LogEntry,
   RealtimeKind,
   SleepSession,
@@ -264,6 +268,7 @@ export default function App() {
   const [sleepSessions, setSleepSessions] = useState<SleepSession[]>([]);
   const [spo2Hours, setSpo2Hours] = useState<Spo2Hour[]>([]);
   const [vitals, setVitals] = useState<VitalSample[]>([]);
+  const [liveHrSessions, setLiveHrSessions] = useState<LiveHrSession[]>([]);
   const [lastSync, setLastSyncState] = useState<number | null>(null);
 
   const [tab, setTab] = useState<TabKey>("today");
@@ -286,6 +291,7 @@ export default function App() {
   const [liveHistory, setLiveHistory] = useState<number[]>([]);
   const [liveHrHistory, setLiveHrHistory] = useState<LiveHrPoint[]>([]);
   const liveHrHistoryRef = useRef<LiveHrPoint[]>([]);
+  const liveHrSessionIdRef = useRef<string | null>(null);
   const liveKindRef = useRef<RealtimeKind | null>(null);
 
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -327,6 +333,7 @@ export default function App() {
     setSleepSessions(data.sleepSessions);
     setSpo2Hours(data.spo2Hours);
     setVitals(data.vitals);
+    setLiveHrSessions(data.liveHrSessions.sort((a, b) => b.startedAt - a.startedAt));
     setLastSyncState(data.lastSync);
   }, []);
 
@@ -401,6 +408,47 @@ export default function App() {
     });
   }, [cloudSyncBoth]);
 
+  const finishLiveHrSession = async () => {
+    const sessionId = liveHrSessionIdRef.current;
+    if (!sessionId) return;
+    liveHrSessionIdRef.current = null;
+    const endedAt = Date.now();
+    try {
+      await endLiveHrSession(sessionId, endedAt);
+      setLiveHrSessions((prev) =>
+        prev.map((session) =>
+          session.id === sessionId ? { ...session, endedAt } : session,
+        ),
+      );
+    } catch (err) {
+      pushLog({ ts: Date.now(), dir: "error", text: `Could not close live HR recording: ${err}` });
+    }
+  };
+
+  const beginLiveHrSession = async (client: RingLike) => {
+    const id =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `live-hr-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const session: LiveHrSession = { id, startedAt: Date.now(), endedAt: null };
+    await startLiveHrSession(session);
+    liveHrSessionIdRef.current = id;
+    setLiveHrSessions((prev) => [session, ...prev]);
+    liveHrHistoryRef.current = [];
+    setLiveHrHistory([]);
+    setLiveValue(null);
+    liveKindRef.current = "heartRate";
+    setLiveKind("heartRate");
+    try {
+      await client.startRealtime("heartRate");
+    } catch (err) {
+      await finishLiveHrSession();
+      liveKindRef.current = null;
+      setLiveKind(null);
+      throw err;
+    }
+  };
+
   const events = useMemo(
     () => ({
       onLog: pushLog,
@@ -408,6 +456,7 @@ export default function App() {
         setConnected(false);
         setLiveKind(null);
         liveKindRef.current = null;
+        void finishLiveHrSession();
       },
       onRealtimeReading: (kind: RealtimeKind, value: number) => {
         if (liveKindRef.current !== kind) return;
@@ -417,6 +466,18 @@ export default function App() {
           setLiveHrHistory(next);
           const latest = next[next.length - 1];
           setLiveValue(latest?.filtered ?? value);
+          const sessionId = liveHrSessionIdRef.current;
+          if (latest && sessionId) {
+            void saveLiveHrPoint({
+              sessionId,
+              ts: latest.ts,
+              raw: latest.raw,
+              filtered: latest.filtered,
+              flagged: latest.flagged,
+            }).catch((err) => {
+              pushLog({ ts: Date.now(), dir: "error", text: `Could not save live HR sample: ${err}` });
+            });
+          }
         } else {
           setLiveValue(value);
           setLiveHistory((prev) => [...prev.slice(-59), value]);
@@ -446,6 +507,9 @@ export default function App() {
       const bat = await client.getBattery();
       setBattery(bat);
       await client.setTime();
+      // The browser prototype starts live recording on every real-ring
+      // connection. Demo mode remains opt-in and is never stored as real data.
+      if (!demo) await beginLiveHrSession(client);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // User closing the device chooser is not an error worth showing
@@ -458,6 +522,7 @@ export default function App() {
 
   const disconnect = () => {
     clientRef.current?.disconnect();
+    void finishLiveHrSession();
     clientRef.current = null;
     setConnected(false);
     setBattery(null);
@@ -639,12 +704,24 @@ export default function App() {
       setLiveKind(null);
       setLiveValue(null);
       await client.stopRealtime();
+      if (kind === "heartRate") await finishLiveHrSession();
       return;
     }
+    if (liveKind === "heartRate") await finishLiveHrSession();
     setLiveHistory([]);
     setLiveHrHistory([]);
     liveHrHistoryRef.current = [];
     setLiveValue(null);
+    if (kind === "heartRate") {
+      try {
+        await beginLiveHrSession(client);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        liveKindRef.current = null;
+        setLiveKind(null);
+      }
+      return;
+    }
     liveKindRef.current = kind;
     setLiveKind(kind);
     try {
@@ -1174,7 +1251,7 @@ export default function App() {
                 className={`btn ${liveKind === "heartRate" ? "primary" : ""}`}
                 onClick={() => toggleLive("heartRate")}
               >
-                {liveKind === "heartRate" ? "Stop heart rate" : "Heart rate"}
+                {liveKind === "heartRate" ? "Pause monitoring" : "Start monitoring"}
               </button>
               <button
                 className={`btn ${liveKind === "spo2" ? "primary" : ""}`}
@@ -1264,8 +1341,12 @@ export default function App() {
               </select>
             </label>
             <span className="auto-note">
-              Heart rate is measured by the ring itself, even while disconnected. SpO2 runs
-              on schedule while this app is connected{autoMeasureStatus ? ` · ${autoMeasureStatus}` : ""}.
+              Live HR recording starts automatically when you connect the real ring. It is saved
+              locally on this device. The ring's scheduled HR readings continue while disconnected.
+              SpO2 runs on schedule while this app is connected{autoMeasureStatus ? ` · ${autoMeasureStatus}` : ""}.
+            </span>
+            <span className="auto-note">
+              Saved live HR sessions: {liveHrSessions.length}
             </span>
           </div>
         </section>
@@ -1301,7 +1382,7 @@ export default function App() {
           onClick={async () => {
             const data = await loadAll();
             const blob = new Blob(
-              [JSON.stringify({ exportedAt: new Date().toISOString(), ...data, liveHeartRate: liveHrHistory }, null, 2)],
+              [JSON.stringify({ exportedAt: new Date().toISOString(), ...data, currentLiveHeartRatePreview: liveHrHistory }, null, 2)],
               { type: "application/json" },
             );
             const url = URL.createObjectURL(blob);
@@ -1318,7 +1399,15 @@ export default function App() {
           className="btn subtle"
           onClick={async () => {
             if (confirm("Delete all locally stored ring data?")) {
+              liveKindRef.current = null;
+              setLiveKind(null);
+              setLiveValue(null);
+              await clientRef.current?.stopRealtime().catch(() => {});
+              await finishLiveHrSession();
               await clearAllData();
+              setLiveHrSessions([]);
+              setLiveHrHistory([]);
+              liveHrHistoryRef.current = [];
               setStepsDays(new Map());
               setHrDays(new Map());
               setSleepSessions([]);

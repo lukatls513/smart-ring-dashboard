@@ -369,69 +369,142 @@ export function HrChart({ samples }: { samples: number[] }) {
 /** Live comparison of the raw ring values and the filtered estimate. */
 export function LiveHrChart({ points }: { points: LiveHrPoint[] }) {
   const width = 720;
-  const height = 150;
-  const left = 36;
+  const height = 180;
+  const left = 42;
   const right = 10;
   const top = 10;
-  const bottom = 12;
+  const bottom = 30;
   const plotWidth = width - left - right;
   const plotHeight = height - top - bottom;
-  const values = points.flatMap((point) => [
+  const allStart = points[0]?.ts ?? 0;
+  const allEnd = points[points.length - 1]?.ts ?? allStart + 1;
+  const fullDuration = Math.max(allEnd - allStart, 1);
+  const [visibleRange, setVisibleRange] = useState<{ start: number; end: number } | null>(null);
+  const activePointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinchStart = useRef<{ distance: number; duration: number; center: number } | null>(null);
+  const range = visibleRange ?? { start: allStart, end: allEnd };
+  const duration = Math.max(range.end - range.start, 1);
+  const visible = points.filter((point) => point.ts >= range.start && point.ts <= range.end);
+  const values = visible.flatMap((point) => [
     point.raw,
     ...(point.filtered === null ? [] : [point.filtered]),
   ]);
   const low = values.length ? Math.max(30, Math.floor((Math.min(...values) - 5) / 10) * 10) : 40;
   const high = values.length ? Math.ceil((Math.max(...values) + 5) / 10) * 10 : 120;
   const span = Math.max(high - low, 1);
-  const xFor = (index: number) =>
-    left + (points.length <= 1 ? 0 : (index / (points.length - 1)) * plotWidth);
+  const xFor = (ts: number) => left + ((ts - range.start) / duration) * plotWidth;
   const yFor = (value: number) => top + plotHeight - ((value - low) / span) * plotHeight;
-  const rawPath = points
-    .map((point, index) => `${index === 0 ? "M" : "L"}${xFor(index).toFixed(1)},${yFor(point.raw).toFixed(1)}`)
+  const rawPath = visible
+    .map((point, index) => `${index === 0 ? "M" : "L"}${xFor(point.ts).toFixed(1)},${yFor(point.raw).toFixed(1)}`)
     .join(" ");
-  const filteredPath = points
+  const filteredPath = visible
     .map((point, index) =>
       point.filtered === null
         ? ""
-        : `${index === 0 || points[index - 1]?.filtered === null ? "M" : "L"}${xFor(index).toFixed(1)},${yFor(point.filtered).toFixed(1)}`,
+        : `${index === 0 || visible[index - 1]?.filtered === null ? "M" : "L"}${xFor(point.ts).toFixed(1)},${yFor(point.filtered).toFixed(1)}`,
     )
     .filter(Boolean)
     .join(" ");
 
+  const formatTime = (ts: number) =>
+    new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: duration < 5 * 60_000 ? "2-digit" : undefined });
+  const tickCount = 4;
+  const ticks = Array.from({ length: tickCount + 1 }, (_, i) => range.start + (duration * i) / tickCount);
+
+  const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    activePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (activePointers.current.size === 2) {
+      const pair = [...activePointers.current.values()];
+      const distance = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y);
+      pinchStart.current = {
+        distance,
+        duration,
+        center: (pair[0].x + pair[1].x) / 2,
+      };
+    }
+  };
+
+  const onPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (!activePointers.current.has(event.pointerId)) return;
+    activePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (activePointers.current.size !== 2 || !pinchStart.current) return;
+    const pair = [...activePointers.current.values()];
+    const distance = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y);
+    if (pinchStart.current.distance <= 0 || distance <= 0) return;
+    const nextDuration = Math.min(
+      fullDuration,
+      Math.max(10_000, pinchStart.current.duration * pinchStart.current.distance / distance),
+    );
+    const rect = event.currentTarget.getBoundingClientRect();
+    const centerRatio = Math.min(1, Math.max(0,
+      ((pinchStart.current.center - rect.left) / rect.width * width - left) / plotWidth,
+    ));
+    const centerTs = range.start + centerRatio * duration;
+    const start = Math.max(allStart, Math.min(allEnd - nextDuration, centerTs - nextDuration * centerRatio));
+    setVisibleRange({ start, end: start + nextDuration });
+  };
+
+  const onPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
+    activePointers.current.delete(event.pointerId);
+    if (activePointers.current.size < 2) pinchStart.current = null;
+  };
+
   return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      className="live-hr-chart"
-      role="img"
-      aria-label="Live heart rate: faint raw ring readings and prominent filtered estimate"
-    >
-      {[low, Math.round((low + high) / 2), high].map((value) => (
-        <g key={value}>
-          <line x1={left} x2={width - right} y1={yFor(value)} y2={yFor(value)} className="gridline" />
-          <text x={left - 6} y={yFor(value) + 4} textAnchor="end" className="axis-text">
-            {value}
-          </text>
-        </g>
-      ))}
-      {rawPath && <path d={rawPath} className="live-hr-raw" />}
-      {filteredPath && <path d={filteredPath} fill="none" className="hr-line live-hr-filtered" />}
-      {points.map((point, index) =>
-        point.flagged ? (
-          <circle
-            key={point.ts}
-            cx={xFor(index)}
-            cy={yFor(point.raw)}
-            r={3.5}
-            className="live-hr-flagged"
-          />
-        ) : null,
-      )}
-      {points.length === 0 && (
-        <text x={width / 2} y={height / 2} textAnchor="middle" className="empty-text">
-          Waiting for heart-rate readings…
-        </text>
-      )}
-    </svg>
+    <div className="live-hr-chart-wrap">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="live-hr-chart"
+        role="img"
+        aria-label="Live heart rate over time. Pinch with two fingers to zoom."
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        style={{ touchAction: "none" }}
+      >
+        {[low, Math.round((low + high) / 2), high].map((value) => (
+          <g key={value}>
+            <line x1={left} x2={width - right} y1={yFor(value)} y2={yFor(value)} className="gridline" />
+            <text x={left - 6} y={yFor(value) + 4} textAnchor="end" className="axis-text">{value}</text>
+          </g>
+        ))}
+        {ticks.map((ts, index) => (
+          <g key={index}>
+            <line x1={xFor(ts)} x2={xFor(ts)} y1={top + plotHeight} y2={top + plotHeight + 4} className="gridline" />
+            <text x={xFor(ts)} y={height - 5} textAnchor={index === 0 ? "start" : index === tickCount ? "end" : "middle"} className="axis-text">
+              {formatTime(ts)}
+            </text>
+          </g>
+        ))}
+        {rawPath && <path d={rawPath} fill="none" className="live-hr-raw" />}
+        {filteredPath && <path d={filteredPath} fill="none" className="hr-line live-hr-filtered" />}
+        {visible.map((point) =>
+          point.flagged ? (
+            <circle key={point.ts} cx={xFor(point.ts)} cy={yFor(point.raw)} r={3.5} className="live-hr-flagged" />
+          ) : null,
+        )}
+        {visible.length === 0 && (
+          <text x={width / 2} y={height / 2} textAnchor="middle" className="empty-text">No readings in this time range</text>
+        )}
+      </svg>
+      <div className="live-hr-zoom-controls">
+        <button type="button" onClick={() => {
+          const nextDuration = Math.min(fullDuration, duration * 1.5);
+          const center = (range.start + range.end) / 2;
+          const start = Math.max(allStart, Math.min(allEnd - nextDuration, center - nextDuration / 2));
+          setVisibleRange(nextDuration >= fullDuration ? null : { start, end: start + nextDuration });
+        }}>−</button>
+        <span>{visible.length} readings · pinch to zoom</span>
+        <button type="button" onClick={() => {
+          const nextDuration = Math.max(10_000, duration / 1.5);
+          const center = (range.start + range.end) / 2;
+          const start = Math.max(allStart, Math.min(allEnd - nextDuration, center - nextDuration / 2));
+          setVisibleRange({ start, end: start + nextDuration });
+        }}>+</button>
+        <button type="button" onClick={() => setVisibleRange(null)}>Reset</button>
+      </div>
+    </div>
   );
 }
 

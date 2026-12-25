@@ -1125,6 +1125,76 @@ span.sleep-deep { background: var(--sleep-deep); }
   margin-left: auto;
 }
 
+.live-hr-graph {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+.live-hr-chart {
+  display: block;
+  width: 100%;
+  height: 150px;
+  overflow: visible;
+}
+
+.live-hr-raw {
+  fill: none;
+  stroke: var(--ink-muted);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.32;
+}
+
+.live-hr-filtered {
+  stroke-width: 3;
+}
+
+.live-hr-flagged {
+  fill: var(--ink-muted);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.live-hr-legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  padding: 2px 4px 0;
+}
+
+.live-hr-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.live-hr-legend i {
+  display: inline-block;
+  width: 17px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.legend-raw {
+  background: var(--ink-muted);
+  opacity: 0.45;
+}
+
+.legend-filtered {
+  background: var(--hr);
+}
+
+.legend-flagged {
+  width: 7px !important;
+  height: 7px !important;
+  border-radius: 50% !important;
+  background: var(--ink-muted);
+}
+
 /* ---------------------------------------------------------------- footer + log */
 
 .footer {

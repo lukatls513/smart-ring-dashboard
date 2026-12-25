@@ -91,6 +91,8 @@ export class JringClient implements RingLike {
   private realtimeKind: RealtimeKind | null = null;
   /** Restart live HR after the ring reports that its current sweep is complete. */
   private realtimeRestartTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Serialize all writes: Web Bluetooth rejects overlapping GATT operations. */
+  private writeQueue: Promise<void> = Promise.resolve();
 
   private history: HistoryData | null = null;
   private historyPromise: Promise<HistoryData> | null = null;
@@ -212,10 +214,28 @@ export class JringClient implements RingLike {
   }
 
   private async write(packet: Uint8Array): Promise<void> {
-    if (!this.writeChar) throw new Error("not connected");
-    this.log("tx", hex(packet));
-    // Serialized with-response writes, matching the vendor app's queue.
-    await this.writeChar.writeValueWithResponse(packet.buffer as ArrayBuffer);
+    const run = this.writeQueue.then(async () => {
+      if (!this.writeChar || !this.connected) throw new Error("not connected");
+      this.log("tx", hex(packet));
+
+      // A few Web Bluetooth stacks can briefly report a busy GATT link even
+      // after our own queue is clear. Retry only that transient condition.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await this.writeChar.writeValueWithResponse(packet.buffer as ArrayBuffer);
+          return;
+        } catch (err) {
+          const busy = String(err).toLowerCase().includes("already in progress");
+          if (!busy || attempt >= 2) throw err;
+          await new Promise((resolve) => setTimeout(resolve, 180 * (attempt + 1)));
+        }
+      }
+    });
+
+    // Keep the queue usable after a failed command, while returning the
+    // original rejection to the caller so it can be logged or handled.
+    this.writeQueue = run.catch(() => {});
+    return run;
   }
 
   /** Ring-stamped local wall-clock epoch (seconds) → epoch millis. */

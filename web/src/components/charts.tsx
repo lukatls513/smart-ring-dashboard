@@ -382,7 +382,10 @@ export function LiveHrChart({ points }: { points: LiveHrPoint[] }) {
   const [visibleRange, setVisibleRange] = useState<{ start: number; end: number } | null>(null);
   const activePointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchStart = useRef<{ distance: number; duration: number; center: number } | null>(null);
-  const range = visibleRange ?? { start: allStart, end: allEnd };
+  const range =
+    visibleRange && visibleRange.end >= allStart && visibleRange.start <= allEnd
+      ? visibleRange
+      : { start: allStart, end: allEnd };
   const duration = Math.max(range.end - range.start, 1);
   const visible = points.filter((point) => point.ts >= range.start && point.ts <= range.end);
   const values = visible.flatMap((point) => [

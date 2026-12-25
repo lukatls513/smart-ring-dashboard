@@ -1,9 +1,10 @@
 /**
  * Live heart-rate outlier handling.
  *
- * A jump greater than 20 bpm from the recent accepted median is marked as
- * provisional. If three similar readings arrive within 20 seconds, the change
- * is treated as sustained and the provisional points are accepted retroactively.
+ * Ordinary sudden changes are provisional. Three similar readings within
+ * 20 seconds confirm a sustained change. Sudden drops below 80 bpm that are
+ * at least 20 bpm below the recent accepted baseline use a more cautious
+ * confirmation rule: four similar readings within 30 seconds.
  * Raw values are never changed or removed.
  */
 export interface LiveHrPoint {
@@ -17,6 +18,10 @@ const JUMP_THRESHOLD_BPM = 20;
 const SUSTAINED_WINDOW_MS = 20_000;
 const CANDIDATE_TOLERANCE_BPM = 8;
 const SUSTAINED_SAMPLES = 3;
+const LOW_HR_THRESHOLD_BPM = 80;
+const LOW_DROP_CONFIRMATION_BPM = 20;
+const LOW_DROP_WINDOW_MS = 30_000;
+const LOW_DROP_SAMPLES = 4;
 const HISTORY_LIMIT = 120;
 
 function median(values: number[]): number {
@@ -42,7 +47,7 @@ export function addHeartRateReading(
     lastAccepted !== undefined && ts - lastAccepted.ts <= SUSTAINED_WINDOW_MS;
 
   // A stale reading is not a useful comparison point. After a gap longer than
-  // the window, treat the next sample as a fresh starting point.
+  // the ordinary window, treat the next sample as a fresh starting point.
   if (
     baseline === null ||
     !hasRecentBaseline ||
@@ -53,19 +58,30 @@ export function addHeartRateReading(
     return [...history, { ts, raw, filtered, flagged: false }].slice(-HISTORY_LIMIT);
   }
 
-  const candidates = history.slice(-SUSTAINED_SAMPLES + 1);
+  const isLargeLowDrop =
+    raw < LOW_HR_THRESHOLD_BPM &&
+    baseline - raw >= LOW_DROP_CONFIRMATION_BPM;
+  const requiredSamples = isLargeLowDrop ? LOW_DROP_SAMPLES : SUSTAINED_SAMPLES;
+  const confirmationWindow = isLargeLowDrop
+    ? LOW_DROP_WINDOW_MS
+    : SUSTAINED_WINDOW_MS;
+  const precedingCandidates = history.slice(-(requiredSamples - 1));
   const isSameSustainedChange =
-    candidates.length === SUSTAINED_SAMPLES - 1 &&
-    candidates.every(
+    precedingCandidates.length === requiredSamples - 1 &&
+    precedingCandidates.every(
       (point) =>
         point.flagged &&
-        ts - point.ts <= SUSTAINED_WINDOW_MS &&
-        Math.abs(point.raw - raw) <= CANDIDATE_TOLERANCE_BPM,
+        ts - point.ts <= confirmationWindow &&
+        Math.abs(point.raw - raw) <= CANDIDATE_TOLERANCE_BPM &&
+        (!isLargeLowDrop ||
+          (point.raw < LOW_HR_THRESHOLD_BPM &&
+            point.filtered !== null &&
+            point.filtered - point.raw >= LOW_DROP_CONFIRMATION_BPM)),
     );
 
   if (isSameSustainedChange) {
-    const acceptedLevel = median([...candidates.map((point) => point.raw), raw]);
-    const candidateTimestamps = new Set(candidates.map((point) => point.ts));
+    const acceptedLevel = median([...precedingCandidates.map((point) => point.raw), raw]);
+    const candidateTimestamps = new Set(precedingCandidates.map((point) => point.ts));
     const revised = history.map((point) =>
       candidateTimestamps.has(point.ts)
         ? { ...point, filtered: acceptedLevel, flagged: false }

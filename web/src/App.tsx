@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DemoRing } from "./ble/demo";
 import { connectRing } from "./ble/connect";
 import { localDateKey } from "./ble/protocol";
+import { addHeartRateReading, type LiveHrPoint } from "./hr-filter";
 import { RingClient, type RingLike } from "./ble/ring";
 import {
   cloudConfigured,
@@ -36,6 +37,7 @@ import type {
 } from "./types";
 import {
   HrChart,
+  LiveHrChart,
   Hypnogram,
   Spo2Chart,
   StepsChart,
@@ -282,6 +284,8 @@ export default function App() {
   const [liveKind, setLiveKind] = useState<RealtimeKind | null>(null);
   const [liveValue, setLiveValue] = useState<number | null>(null);
   const [liveHistory, setLiveHistory] = useState<number[]>([]);
+  const [liveHrHistory, setLiveHrHistory] = useState<LiveHrPoint[]>([]);
+  const liveHrHistoryRef = useRef<LiveHrPoint[]>([]);
   const liveKindRef = useRef<RealtimeKind | null>(null);
 
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -407,8 +411,16 @@ export default function App() {
       },
       onRealtimeReading: (kind: RealtimeKind, value: number) => {
         if (liveKindRef.current !== kind) return;
-        setLiveValue(value);
-        setLiveHistory((prev) => [...prev.slice(-59), value]);
+        if (kind === "heartRate") {
+          const next = addHeartRateReading(liveHrHistoryRef.current, value, Date.now());
+          liveHrHistoryRef.current = next;
+          setLiveHrHistory(next);
+          const latest = next[next.length - 1];
+          setLiveValue(latest?.filtered ?? value);
+        } else {
+          setLiveValue(value);
+          setLiveHistory((prev) => [...prev.slice(-59), value]);
+        }
       },
     }),
     [pushLog],
@@ -630,6 +642,8 @@ export default function App() {
       return;
     }
     setLiveHistory([]);
+    setLiveHrHistory([]);
+    liveHrHistoryRef.current = [];
     setLiveValue(null);
     liveKindRef.current = kind;
     setLiveKind(kind);
@@ -1175,25 +1189,42 @@ export default function App() {
               <span className={`live-value ${liveKind === "spo2" ? "spo2-ink" : "hr-ink"}`}>
                 {liveValue ?? "…"}
               </span>
-              <span className="live-unit">{liveKind === "spo2" ? "% SpO2" : "bpm"}</span>
+              <span className="live-unit">{liveKind === "spo2" ? "% SpO2" : "estimated bpm"}</span>
               {liveValue === null && <span className="live-hint">measuring — keep still…</span>}
-              <svg viewBox="0 0 240 48" className="sparkline" aria-hidden>
-                {liveHistory.length > 1 && (
-                  <polyline
-                    fill="none"
-                    className={liveKind === "spo2" ? "spo2-line" : "hr-line"}
-                    points={liveHistory
-                      .map((v, i) => {
-                        const lo = Math.min(...liveHistory) - 2;
-                        const hi = Math.max(...liveHistory) + 2;
-                        const x = (i / (liveHistory.length - 1)) * 240;
-                        const y = 46 - ((v - lo) / (hi - lo)) * 44;
-                        return `${x.toFixed(1)},${y.toFixed(1)}`;
-                      })
-                      .join(" ")}
-                  />
-                )}
-              </svg>
+              {liveKind === "heartRate" && liveHrHistory.length > 0 && (
+                <span className="live-hint">
+                  Raw ring reading: {liveHrHistory[liveHrHistory.length - 1].raw} bpm
+                  {liveHrHistory[liveHrHistory.length - 1].flagged ? " · flagged as an outlier" : ""}
+                </span>
+              )}
+              {liveKind === "heartRate" ? (
+                <div className="live-hr-graph">
+                  <LiveHrChart points={liveHrHistory} />
+                  <div className="live-hr-legend">
+                    <span><i className="legend-raw" /> Raw ring reading</span>
+                    <span><i className="legend-filtered" /> Filtered estimate</span>
+                    <span><i className="legend-flagged" /> Flagged reading</span>
+                  </div>
+                </div>
+              ) : (
+                <svg viewBox="0 0 240 48" className="sparkline" aria-hidden>
+                  {liveHistory.length > 1 && (
+                    <polyline
+                      fill="none"
+                      className="spo2-line"
+                      points={liveHistory
+                        .map((v, i) => {
+                          const lo = Math.min(...liveHistory) - 2;
+                          const hi = Math.max(...liveHistory) + 2;
+                          const x = (i / (liveHistory.length - 1)) * 240;
+                          const y = 46 - ((v - lo) / (hi - lo)) * 44;
+                          return `${x.toFixed(1)},${y.toFixed(1)}`;
+                        })
+                        .join(" ")}
+                    />
+                  )}
+                </svg>
+              )}
             </div>
           )}
         </section>

@@ -75,6 +75,23 @@ export interface VitalSample {
   diastolic?: number;
 }
 
+/** A locally recorded live heart-rate monitoring session. */
+export interface LiveHrSession {
+  id: string;
+  startedAt: number;
+  endedAt: number | null;
+}
+
+/** One raw and filtered sample from a live heart-rate session. */
+export interface LiveHrStoredPoint {
+  id?: number;
+  sessionId: string;
+  ts: number;
+  raw: number;
+  filtered: number;
+  flagged: boolean;
+}
+
 export type RealtimeKind = "heartRate" | "spo2";
 
 export interface LogEntry {

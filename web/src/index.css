@@ -1491,3 +1491,30 @@ span.sleep-deep { background: var(--sleep-deep); }
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--ink);
 }
+
+.live-hr-chart-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.live-hr-zoom-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 4px;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.live-hr-zoom-controls button {
+  min-width: 30px;
+  min-height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 3px 8px;
+  font: inherit;
+  cursor: pointer;
+}

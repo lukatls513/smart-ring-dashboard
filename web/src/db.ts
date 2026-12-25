@@ -1,7 +1,7 @@
 /** IndexedDB persistence for synced ring data. */
 
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { HeartRateDay, SleepSession, Spo2Hour, StepsDay, VitalSample } from "./types";
+import type { HeartRateDay, LiveHrSession, LiveHrStoredPoint, SleepSession, Spo2Hour, StepsDay, VitalSample } from "./types";
 
 interface RingDB extends DBSchema {
   stepsDays: { key: string; value: StepsDay };
@@ -10,12 +10,14 @@ interface RingDB extends DBSchema {
   spo2Hours: { key: number; value: Spo2Hour };
   vitals: { key: number; value: VitalSample };
   meta: { key: string; value: { key: string; value: string | number } };
+  liveHrSessions: { key: string; value: LiveHrSession };
+  liveHrPoints: { key: number; value: LiveHrStoredPoint; indexes: { "by-session": string } };
 }
 
 let dbPromise: Promise<IDBPDatabase<RingDB>> | null = null;
 
 function db(): Promise<IDBPDatabase<RingDB>> {
-  dbPromise ??= openDB<RingDB>("smart-ring", 2, {
+  dbPromise ??= openDB<RingDB>("smart-ring", 3, {
     upgrade(database, oldVersion) {
       if (oldVersion < 1) {
         database.createObjectStore("stepsDays", { keyPath: "date" });
@@ -26,6 +28,14 @@ function db(): Promise<IDBPDatabase<RingDB>> {
       }
       if (oldVersion < 2) {
         database.createObjectStore("vitals", { keyPath: "ts" });
+      }
+      if (oldVersion < 3) {
+        database.createObjectStore("liveHrSessions", { keyPath: "id" });
+        const points = database.createObjectStore("liveHrPoints", {
+          keyPath: "id",
+          autoIncrement: true,
+        });
+        points.createIndex("by-session", "sessionId");
       }
     },
     /**
@@ -85,6 +95,8 @@ export async function loadAll(): Promise<{
   spo2Hours: Spo2Hour[];
   vitals: VitalSample[];
   lastSync: number | null;
+  liveHrSessions: LiveHrSession[];
+  liveHrPoints: LiveHrStoredPoint[];
 }> {
   const d = await db();
   const [stepsDays, hrDays, sleepSessions, spo2Hours, vitals, lastSyncRow] = await Promise.all([
@@ -94,6 +106,8 @@ export async function loadAll(): Promise<{
     d.getAll("spo2Hours"),
     d.getAll("vitals"),
     d.get("meta", "lastSync"),
+    d.getAll("liveHrSessions"),
+    d.getAll("liveHrPoints"),
   ]);
   return {
     stepsDays,
@@ -102,7 +116,25 @@ export async function loadAll(): Promise<{
     spo2Hours,
     vitals,
     lastSync: lastSyncRow ? Number(lastSyncRow.value) : null,
+    liveHrSessions,
+    liveHrPoints,
   };
+}
+
+export async function startLiveHrSession(session: LiveHrSession): Promise<void> {
+  await (await db()).put("liveHrSessions", session);
+}
+
+export async function saveLiveHrPoint(point: LiveHrStoredPoint): Promise<void> {
+  await (await db()).put("liveHrPoints", point);
+}
+
+export async function endLiveHrSession(id: string, endedAt: number): Promise<void> {
+  const d = await db();
+  const session = await d.get("liveHrSessions", id);
+  if (session && session.endedAt === null) {
+    await d.put("liveHrSessions", { ...session, endedAt });
+  }
 }
 
 export async function setLastSync(ts: number): Promise<void> {
@@ -118,5 +150,7 @@ export async function clearAllData(): Promise<void> {
     d.clear("spo2Hours"),
     d.clear("vitals"),
     d.clear("meta"),
+    d.clear("liveHrSessions"),
+    d.clear("liveHrPoints"),
   ]);
 }

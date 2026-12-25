@@ -445,6 +445,7 @@ export default function App() {
     await startLiveHrSession(session);
     liveHrSessionIdRef.current = id;
     setLiveHrSessions((prev) => [session, ...prev]);
+    setSelectedLiveHrSessionId(id);
     liveHrHistoryRef.current = [];
     setLiveHrHistory([]);
     setLiveValue(null);
@@ -479,13 +480,15 @@ export default function App() {
           setLiveValue(latest?.filtered ?? value);
           const sessionId = liveHrSessionIdRef.current;
           if (latest && sessionId) {
-            void saveLiveHrPoint({
+            const storedPoint: LiveHrStoredPoint = {
               sessionId,
               ts: latest.ts,
               raw: latest.raw,
               filtered: latest.filtered ?? value,
               flagged: latest.flagged,
-            }).catch((err) => {
+            };
+            setLiveHrPoints((prev) => [...prev, storedPoint]);
+            void saveLiveHrPoint(storedPoint).catch((err) => {
               pushLog({ ts: Date.now(), dir: "error", text: `Could not save live HR sample: ${err}` });
             });
           }

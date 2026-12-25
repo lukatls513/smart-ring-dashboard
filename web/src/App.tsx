@@ -1301,7 +1301,7 @@ export default function App() {
           onClick={async () => {
             const data = await loadAll();
             const blob = new Blob(
-              [JSON.stringify({ exportedAt: new Date().toISOString(), ...data }, null, 2)],
+              [JSON.stringify({ exportedAt: new Date().toISOString(), ...data, liveHeartRate: liveHrHistory }, null, 2)],
               { type: "application/json" },
             );
             const url = URL.createObjectURL(blob);

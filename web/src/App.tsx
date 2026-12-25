@@ -31,6 +31,7 @@ import type {
   BatteryInfo,
   HeartRateDay,
   LiveHrSession,
+  LiveHrStoredPoint,
   LogEntry,
   RealtimeKind,
   SleepSession,
@@ -71,11 +72,12 @@ import {
 
 const DAYS_TO_SYNC = 7;
 
-type TabKey = "today" | "trends" | "settings";
+type TabKey = "today" | "trends" | "history" | "settings";
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "today", label: "Today" },
   { key: "trends", label: "Trends" },
+  { key: "history", label: "Live HR History" },
   { key: "settings", label: "Settings" },
 ];
 
@@ -269,6 +271,8 @@ export default function App() {
   const [spo2Hours, setSpo2Hours] = useState<Spo2Hour[]>([]);
   const [vitals, setVitals] = useState<VitalSample[]>([]);
   const [liveHrSessions, setLiveHrSessions] = useState<LiveHrSession[]>([]);
+  const [liveHrPoints, setLiveHrPoints] = useState<LiveHrStoredPoint[]>([]);
+  const [selectedLiveHrSessionId, setSelectedLiveHrSessionId] = useState<string | null>(null);
   const [lastSync, setLastSyncState] = useState<number | null>(null);
 
   const [tab, setTab] = useState<TabKey>("today");
@@ -333,7 +337,14 @@ export default function App() {
     setSleepSessions(data.sleepSessions);
     setSpo2Hours(data.spo2Hours);
     setVitals(data.vitals);
-    setLiveHrSessions(data.liveHrSessions.sort((a, b) => b.startedAt - a.startedAt));
+    const sessions = data.liveHrSessions.sort((a, b) => b.startedAt - a.startedAt);
+    setLiveHrSessions(sessions);
+    setLiveHrPoints(data.liveHrPoints.sort((a, b) => a.ts - b.ts));
+    setSelectedLiveHrSessionId((current) =>
+      current && sessions.some((session) => session.id === current)
+        ? current
+        : sessions[0]?.id ?? null,
+    );
     setLastSyncState(data.lastSync);
   }, []);
 
@@ -878,6 +889,30 @@ export default function App() {
     [stepsDays],
   );
 
+  const selectedLiveHrSession = liveHrSessions.find(
+    (session) => session.id === selectedLiveHrSessionId,
+  ) ?? null;
+  const selectedLiveHrPoints = useMemo(
+    () => liveHrPoints.filter((point) => point.sessionId === selectedLiveHrSessionId),
+    [liveHrPoints, selectedLiveHrSessionId],
+  );
+  const selectedLiveHrStats = useMemo(() => {
+    const values = selectedLiveHrPoints.map((point) => point.filtered);
+    if (values.length === 0) return null;
+    return {
+      min: Math.min(...values),
+      max: Math.max(...values),
+      avg: Math.round(values.reduce((sum, value) => sum + value, 0) / values.length),
+      flagged: selectedLiveHrPoints.filter((point) => point.flagged).length,
+    };
+  }, [selectedLiveHrPoints]);
+  const selectedSessionEnd = selectedLiveHrSession
+    ? selectedLiveHrSession.endedAt ?? selectedLiveHrPoints[selectedLiveHrPoints.length - 1]?.ts ?? selectedLiveHrSession.startedAt
+    : null;
+  const selectedSessionDuration = selectedLiveHrSession && selectedSessionEnd !== null
+    ? fmtDuration(Math.max(0, selectedSessionEnd - selectedLiveHrSession.startedAt) / 60_000)
+    : "–";
+
   const hasAnyData =
     stepsDays.size > 0 || hrDays.size > 0 || sleepSessions.length > 0 || spo2Hours.length > 0;
 
@@ -1237,6 +1272,104 @@ export default function App() {
               />
             </section>
           ))}
+        </>
+      )}
+
+      {tab === "history" && (
+        <>
+          <section className="card history-card">
+            <div className="card-head">
+              <h2>Live HR History</h2>
+              <span className="card-sub">{liveHrSessions.length} saved session{liveHrSessions.length === 1 ? "" : "s"}</span>
+            </div>
+            <p className="history-intro">
+              Browse the live heart-rate recordings saved on this device. Choose a session to inspect its raw readings and filtered estimate.
+            </p>
+            {liveHrSessions.length === 0 ? (
+              <div className="empty-block">No live HR sessions saved yet. Connect the ring to begin recording.</div>
+            ) : (
+              <div className="history-layout">
+                <div className="history-session-list" aria-label="Recorded sessions">
+                  {liveHrSessions.map((session) => {
+                    const points = liveHrPoints.filter((point) => point.sessionId === session.id);
+                    const lastPoint = points[points.length - 1];
+                    const end = session.endedAt ?? lastPoint?.ts ?? session.startedAt;
+                    const isCurrent = liveHrSessionIdRef.current === session.id;
+                    return (
+                      <button
+                        key={session.id}
+                        className={`history-session ${selectedLiveHrSessionId === session.id ? "history-session-selected" : ""}`}
+                        onClick={() => setSelectedLiveHrSessionId(session.id)}
+                        aria-pressed={selectedLiveHrSessionId === session.id}
+                      >
+                        <span className="history-session-main">
+                          <strong>{new Date(session.startedAt).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</strong>
+                          <span>{new Date(session.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+                        </span>
+                        <span className="history-session-meta">
+                          <span>{points.length.toLocaleString()} readings · {fmtDuration(Math.max(0, end - session.startedAt) / 60_000)}</span>
+                          <span className={isCurrent ? "history-status-active" : session.endedAt === null ? "history-status-open" : ""}>
+                            {isCurrent ? "Recording" : session.endedAt === null ? "No end time recorded" : "Completed"}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="history-detail">
+                  {selectedLiveHrSession ? (
+                    <>
+                      <div className="history-detail-head">
+                        <div>
+                          <h3>Session graph</h3>
+                          <p>{new Date(selectedLiveHrSession.startedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>
+                        </div>
+                        <span className="card-sub">
+                          {selectedLiveHrSession.endedAt === null
+                            ? liveHrSessionIdRef.current === selectedLiveHrSession.id ? "Currently recording" : "Recording may have been interrupted"
+                            : `Ended ${new Date(selectedLiveHrSession.endedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}
+                        </span>
+                      </div>
+                      <div className="metric-row history-metrics">
+                        <Stat label="Duration" value={selectedSessionDuration} />
+                        <Stat label="Readings" value={selectedLiveHrPoints.length.toLocaleString()} />
+                        <Stat label="Average estimate" value={selectedLiveHrStats ? `${selectedLiveHrStats.avg} bpm` : "–"} />
+                        <Stat label="Estimate range" value={selectedLiveHrStats ? `${selectedLiveHrStats.min}–${selectedLiveHrStats.max} bpm` : "–"} />
+                        <Stat label="Flagged raw readings" value={selectedLiveHrStats ? selectedLiveHrStats.flagged.toLocaleString() : "0"} />
+                      </div>
+                      {selectedLiveHrPoints.length > 0 ? (
+                        <>
+                          <LiveHrChart points={selectedLiveHrPoints.map((point) => ({
+                            ts: point.ts,
+                            raw: point.raw,
+                            filtered: point.filtered,
+                            flagged: point.flagged,
+                          }))} />
+                          <div className="history-time-range">
+                            <span>{new Date(selectedLiveHrPoints[0].ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+                            <span>{new Date(selectedLiveHrPoints[selectedLiveHrPoints.length - 1].ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+                          </div>
+                          <div className="live-hr-legend">
+                            <span><i className="legend-raw" /> Raw ring reading</span>
+                            <span><i className="legend-filtered" /> Filtered estimate</span>
+                            <span><i className="legend-flagged" /> Flagged reading</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="empty-block">This session has no saved readings.</div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="empty-block">Select a session to view its graph.</div>
+                  )}
+                </div>
+              </div>
+            )}
+            <p className="history-footnote">
+              Readings are stored locally in this browser. A session without an end time may have been interrupted if the page or phone stopped the connection.
+            </p>
+          </section>
         </>
       )}
 

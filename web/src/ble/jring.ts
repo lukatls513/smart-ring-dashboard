@@ -89,6 +89,8 @@ export class JringClient implements RingLike {
   private clockOffsetSec = 0;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private realtimeKind: RealtimeKind | null = null;
+  /** Restart live HR after the ring reports that its current sweep is complete. */
+  private realtimeRestartTimer: ReturnType<typeof setTimeout> | null = null;
 
   private history: HistoryData | null = null;
   private historyPromise: Promise<HistoryData> | null = null;
@@ -187,6 +189,10 @@ export class JringClient implements RingLike {
   }
 
   private teardown(): void {
+    if (this.realtimeRestartTimer) {
+      clearTimeout(this.realtimeRestartTimer);
+      this.realtimeRestartTimer = null;
+    }
     if (this.keepaliveTimer) {
       clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = null;
@@ -261,6 +267,22 @@ export class JringClient implements RingLike {
           this.finishHistory();
         } else {
           this.bumpHistoryQuiet();
+        }
+        break;
+      }
+      case JCMD.HR_COMPLETE: {
+        // The Anko firmware ends a live HR sweep with 0x27. Restart only
+        // while the user still has live heart rate enabled; stopRealtime()
+        // clears the timer and realtimeKind before sending the stop command.
+        if (this.realtimeKind === "heartRate") {
+          if (this.realtimeRestartTimer) clearTimeout(this.realtimeRestartTimer);
+          this.realtimeRestartTimer = setTimeout(() => {
+            this.realtimeRestartTimer = null;
+            if (this.realtimeKind !== "heartRate" || !this.connected) return;
+            this.write(frame([JCMD.HR_START, 0xb4])).catch((err) => {
+              this.log("info", `Live HR restart failed: ${String(err)}`);
+            });
+          }, 750);
         }
         break;
       }
@@ -537,6 +559,10 @@ export class JringClient implements RingLike {
   }
 
   async stopRealtime(): Promise<void> {
+    if (this.realtimeRestartTimer) {
+      clearTimeout(this.realtimeRestartTimer);
+      this.realtimeRestartTimer = null;
+    }
     const kind = this.realtimeKind;
     this.realtimeKind = null;
     if (!kind || !this.writeChar) return;

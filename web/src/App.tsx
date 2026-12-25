@@ -472,7 +472,7 @@ export default function App() {
               sessionId,
               ts: latest.ts,
               raw: latest.raw,
-              filtered: latest.filtered,
+              filtered: latest.filtered ?? value,
               flagged: latest.flagged,
             }).catch((err) => {
               pushLog({ ts: Date.now(), dir: "error", text: `Could not save live HR sample: ${err}` });

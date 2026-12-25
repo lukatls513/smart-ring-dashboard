@@ -33,6 +33,14 @@ describe("live heart-rate outlier handling", () => {
     expect(history[4].filtered).toBe(96);
   });
 
+  it("starts a fresh baseline after a gap longer than 20 seconds", () => {
+    const first = addHeartRateReading([], 100, 0);
+    const afterGap = addHeartRateReading(first, 65, 25_000);
+
+    expect(afterGap[1].flagged).toBe(false);
+    expect(afterGap[1].filtered).toBe(65);
+  });
+
   it("keeps raw readings intact and caps the live graph history", () => {
     const history = Array.from({ length: 130 }, (_, index) => index).reduce<LiveHrPoint[]>(
       (points, index) => addHeartRateReading(points, 90 + (index % 3), index * 1000),

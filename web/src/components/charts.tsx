@@ -5,6 +5,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import type { SleepSession, SleepStage, Spo2Hour } from "../types";
+import type { LiveHrPoint } from "../hr-filter";
 
 const W = 720;
 const H = 180;
@@ -359,6 +360,77 @@ export function HrChart({ samples }: { samples: number[] }) {
       )}
       {tip && <circle cx={tip.x} cy={tip.y} r={4} className="hr-dot" />}
       <Tooltip tip={tip} />
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------- live heart rate
+
+/** Live comparison of the raw ring values and the filtered estimate. */
+export function LiveHrChart({ points }: { points: LiveHrPoint[] }) {
+  const width = 720;
+  const height = 150;
+  const left = 36;
+  const right = 10;
+  const top = 10;
+  const bottom = 12;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const values = points.flatMap((point) => [
+    point.raw,
+    ...(point.filtered === null ? [] : [point.filtered]),
+  ]);
+  const low = values.length ? Math.max(30, Math.floor((Math.min(...values) - 5) / 10) * 10) : 40;
+  const high = values.length ? Math.ceil((Math.max(...values) + 5) / 10) * 10 : 120;
+  const span = Math.max(high - low, 1);
+  const xFor = (index: number) =>
+    left + (points.length <= 1 ? 0 : (index / (points.length - 1)) * plotWidth);
+  const yFor = (value: number) => top + plotHeight - ((value - low) / span) * plotHeight;
+  const rawPath = points
+    .map((point, index) => `${index === 0 ? "M" : "L"}${xFor(index).toFixed(1)},${yFor(point.raw).toFixed(1)}`)
+    .join(" ");
+  const filteredPath = points
+    .map((point, index) =>
+      point.filtered === null
+        ? ""
+        : `${index === 0 || points[index - 1]?.filtered === null ? "M" : "L"}${xFor(index).toFixed(1)},${yFor(point.filtered).toFixed(1)}`,
+    )
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      className="live-hr-chart"
+      role="img"
+      aria-label="Live heart rate: faint raw ring readings and prominent filtered estimate"
+    >
+      {[low, Math.round((low + high) / 2), high].map((value) => (
+        <g key={value}>
+          <line x1={left} x2={width - right} y1={yFor(value)} y2={yFor(value)} className="gridline" />
+          <text x={left - 6} y={yFor(value) + 4} textAnchor="end" className="axis-text">
+            {value}
+          </text>
+        </g>
+      ))}
+      {rawPath && <path d={rawPath} className="live-hr-raw" />}
+      {filteredPath && <path d={filteredPath} className="hr-line live-hr-filtered" />}
+      {points.map((point, index) =>
+        point.flagged ? (
+          <circle
+            key={point.ts}
+            cx={xFor(index)}
+            cy={yFor(point.raw)}
+            r={3.5}
+            className="live-hr-flagged"
+          />
+        ) : null,
+      )}
+      {points.length === 0 && (
+        <text x={width / 2} y={height / 2} textAnchor="middle" className="empty-text">
+          Waiting for heart-rate readings…
+        </text>
+      )}
     </svg>
   );
 }

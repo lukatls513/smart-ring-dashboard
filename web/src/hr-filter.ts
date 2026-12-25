@@ -42,8 +42,15 @@ export function addHeartRateReading(
   const recentAccepted = acceptedHistory.slice(-5).map((point) => point.raw);
   const baseline = recentAccepted.length ? median(recentAccepted) : null;
   const lastAccepted = acceptedHistory[acceptedHistory.length - 1];
+  const isPotentialLongLowDrop =
+    baseline !== null &&
+    raw < LOW_HR_THRESHOLD_BPM &&
+    baseline - raw >= LOW_DROP_CONFIRMATION_BPM;
+  const baselineWindow = isPotentialLongLowDrop
+    ? LOW_DROP_HOLD_MS + MAX_LOW_SAMPLE_GAP_MS
+    : SUSTAINED_WINDOW_MS;
   const hasRecentBaseline =
-    lastAccepted !== undefined && ts - lastAccepted.ts <= SUSTAINED_WINDOW_MS;
+    lastAccepted !== undefined && ts - lastAccepted.ts <= baselineWindow;
 
   if (
     baseline === null ||
